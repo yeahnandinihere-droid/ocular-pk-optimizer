@@ -77,7 +77,6 @@ with col2:
     else:
         result = build_optimized_schedule(regimen, conditions, wake_time=wake, sleep_time=sleep)
 
-        # Top safety & preservative dashboard
         m1, m2 = st.columns(2)
         m1.metric("Cumulative Daily BAK Load", f"{result['daily_bak_load']:.3f}%")
         m2.metric("Active Safety Alerts", len(result["alerts"]))
@@ -95,7 +94,6 @@ with col2:
             "Printable Regimen Card",
         ])
 
-        # --- TAB 1: DAILY OPTIMIZED SCHEDULE ---
         with tab_sched:
             display_cols = [
                 "Step",
@@ -113,7 +111,6 @@ with col2:
                 for s in steps:
                     st.caption(f"**Step {s['Step']} ({s['Medication']}):** {s['Clinical Note']}")
 
-        # --- TAB 2: POST-OP CORTICOSTEROID TAPER ---
         with tab_taper:
             st.markdown("### Automated Multi-Week Corticosteroid Taper")
             steroid_ids = [k for k, v in db.items() if v["therapeutic_class"] == "Corticosteroid"]
@@ -147,7 +144,6 @@ with col2:
                         clean_rows = [{k: row[k] for k in display_cols} for row in steps]
                         st.table(clean_rows)
 
-        # --- TAB 3: LIVE PUNCTAL OCCLUSION & WASHOUT TIMER ---
         with tab_timer:
             st.markdown("### Guided Instillation Countdown Timer")
             available_periods = list(result["timelines"].keys())
@@ -200,7 +196,6 @@ with col2:
                 else:
                     st.caption("Final medication in sequence — no washout wait needed.")
 
-        # --- TAB 4: PRINTABLE / DOWNLOADABLE PATIENT CARD ---
         with tab_print:
             st.markdown("### Clinic Handover & Printable Patient Instruction Card")
             card_text = format_printable_regimen_card(patient_label, result, taper_summary=taper_plan)
