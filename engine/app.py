@@ -1,5 +1,4 @@
 import streamlit as st
-import pandas as pd
 from engine.scheduler import load_drug_database, build_optimized_schedule
 
 st.set_page_config(page_title="OculoKine | Ocular PK Optimizer", layout="wide")
@@ -56,7 +55,6 @@ with col2:
     else:
         result = build_optimized_schedule(regimen, conditions, wake_time=wake, sleep_time=sleep)
 
-        # Safety & BAK Metrics
         st.metric("Cumulative Daily BAK Preservative Load", f"{result['daily_bak_load']:.3f}%")
 
         for alert in result["alerts"]:
@@ -65,9 +63,10 @@ with col2:
             else:
                 st.warning(f"**{alert['title']}**: {alert['detail']}")
 
+        display_cols = ["Step", "Time", "Medication", "Formulation", "Prep", "Punctal Occlusion", "Washout Wait After"]
         for period, steps in result["timelines"].items():
             st.markdown(f"### {period}")
-            df = pd.DataFrame(steps)
-            st.dataframe(df[["Step", "Time", "Medication", "Formulation", "Prep", "Punctal Occlusion", "Washout Wait After"]], use_container_width=True, hide_index=True)
+            clean_rows = [{k: row[k] for k in display_cols} for row in steps]
+            st.table(clean_rows)
             for s in steps:
                 st.caption(f"**Step {s['Step']} ({s['Medication']}):** {s['Clinical Note']}")
