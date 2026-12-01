@@ -9,7 +9,6 @@ from engine.scheduler import (
 
 st.set_page_config(page_title="OculoKine | Ocular PK Optimizer", layout="wide")
 
-# Low-glare Warm Obsidian palette for photophobic / dilated-pupil patients
 st.markdown("""
     <style>
     .stApp { background-color: #121316; color: #E8EAED; }
