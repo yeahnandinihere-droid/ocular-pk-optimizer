@@ -1,126 +1,167 @@
-import json
-from datetime import datetime, timedelta
-from pathlib import Path
-
-
-def load_drug_database(filepath="data/ophthalmic_drugs.json"):
-    with open(Path(filepath), "r", encoding="utf-8") as f:
-        return {drug["drug_id"]: drug for drug in json.load(f)}
-
-
-def audit_safety_and_preservatives(selected_regimen, patient_conditions):
-    """Checks systemic contraindications, duplicate classes, and cumulative BAK load."""
-    alerts = []
-    seen_classes = {}
-    daily_bak_load = 0.0
-
-    for item in selected_regimen:
-        drug = item["drug"]
-        freq = item["daily_doses"]
-
-        # 1. Duplicate therapeutic class check
-        t_class = drug["therapeutic_class"]
-        if t_class in seen_classes and t_class not in ["Aqueous Lubricant", "High-Viscosity Lubricant"]:
-            alerts.append({
-                "severity": "HIGH",
-                "title": f"Duplicate Therapeutic Class ({t_class})",
-                "detail": f"{seen_classes[t_class]} and {drug['generic_name']} share the same mechanism."
-            })
-        seen_classes[t_class] = drug["generic_name"]
-
-        # 2. Systemic & oral interaction check
-        conflicts = set(drug["systemic_contraindications"]).intersection(set(patient_conditions))
-        if conflicts:
-            alerts.append({
-                "severity": "CRITICAL",
-                "title": f"Contraindication: {drug['generic_name']}",
-                "detail": f"Conflicts with patient condition/medication: {', '.join(conflicts)}."
-            })
-
-        # 3. Cumulative BAK preservative toxicity calculation
-        daily_bak_load += drug["bak_concentration_pct"] * freq
-
-    if daily_bak_load >= 0.04:
-        alerts.append({
-            "severity": "MODERATE",
-            "title": f"High Cumulative BAK Preservative Load ({daily_bak_load:.3f}%/day)",
-            "detail": "Elevated risk of corneal epithelial toxicity. Consider switching to preservative-free unit-dose vials."
-        })
-
-    return alerts, round(daily_bak_load, 4)
-
-
-def _sort_cluster_key(drug):
-    """Sorts by ascending viscosity tier (1->5), placing stinging acidic drops last within Tier 1."""
-    stinging_penalty = 1 if "stinging" in drug["special_instructions"].lower() else 0
-    return (drug["viscosity_tier"], stinging_penalty)
-
-
-def build_optimized_schedule(selected_regimen, patient_conditions, wake_time="07:00", sleep_time="22:00"):
-    """Generates conflict-free morning, afternoon, and evening instillation timelines."""
-    alerts, bak_load = audit_safety_and_preservatives(selected_regimen, patient_conditions)
-
-    clusters = {"Morning": [], "Afternoon": [], "Evening / Bedtime": []}
-
-    for item in selected_regimen:
-        drug = item["drug"]
-        freq = item["daily_doses"]
-        window = drug["optimal_circadian_window"]
-
-        if freq == 1:
-            if window == "morning":
-                clusters["Morning"].append(drug)
-            else:
-                clusters["Evening / Bedtime"].append(drug)
-        elif freq == 2:
-            clusters["Morning"].append(drug)
-            clusters["Evening / Bedtime"].append(drug)
-        elif freq >= 3:
-            clusters["Morning"].append(drug)
-            clusters["Afternoon"].append(drug)
-            clusters["Evening / Bedtime"].append(drug)
-
-    wake_dt = datetime.strptime(wake_time, "%H:%M")
-    sleep_dt = datetime.strptime(sleep_time, "%H:%M")
-    if sleep_dt <= wake_dt:
-        sleep_dt += timedelta(days=1)
-
-    midpoint_dt = wake_dt + (sleep_dt - wake_dt) / 2
-    evening_start_dt = sleep_dt - timedelta(minutes=45)
-
-    anchor_times = {
-        "Morning": wake_dt + timedelta(minutes=15),
-        "Afternoon": midpoint_dt,
-        "Evening / Bedtime": evening_start_dt
-    }
-
-    timelines = {}
-    for period, drug_list in clusters.items():
-        if not drug_list:
-            continue
-
-        sorted_drugs = sorted(drug_list, key=_sort_cluster_key)
-        cursor = anchor_times[period]
-        steps = []
-
-        for idx, d in enumerate(sorted_drugs):
-            wait_after = d["min_washout_minutes"] if idx < len(sorted_drugs) - 1 else 0
-            steps.append({
-                "Step": idx + 1,
-                "Time": cursor.strftime("%I:%M %p"),
-                "Medication": d["generic_name"],
-                "Formulation": f"Tier {d['viscosity_tier']} ({d['formulation_type']})",
-                "Prep": "Shake 15s" if d["shake_required"] else "Ready",
-                "Punctal Occlusion": f"{d['punctal_occlusion_sec']} sec" if d["punctal_occlusion_sec"] > 0 else "None",
-                "Washout Wait After": f"{wait_after} min" if wait_after > 0 else "Sequence Complete",
-                "Clinical Note": d["special_instructions"]
-            })
-            cursor += timedelta(minutes=d["min_washout_minutes"])
-
-        timelines[period] = steps
-
-    return {
-        "alerts": alerts,
-        "daily_bak_load": bak_load,
-        "timelines": timelines
-    }
+[
+  {
+    "drug_id": "TIM_050",
+    "generic_name": "Timolol Maleate 0.5%",
+    "therapeutic_class": "Beta-Blocker",
+    "active_ingredients": ["timolol"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 10,
+    "punctal_occlusion_sec": 120,
+    "shake_required": false,
+    "bak_concentration_pct": 0.01,
+    "optimal_circadian_window": "morning_and_evening",
+    "systemic_contraindications": ["asthma", "severe_COPD", "sinus_bradycardia", "oral_beta_blocker"],
+    "special_instructions": "Perform 2-minute nasolacrimal occlusion to prevent systemic beta-blockade."
+  },
+  {
+    "drug_id": "LAT_005",
+    "generic_name": "Latanoprost 0.005%",
+    "therapeutic_class": "Prostaglandin Analog",
+    "active_ingredients": ["latanoprost"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 5,
+    "punctal_occlusion_sec": 60,
+    "shake_required": false,
+    "bak_concentration_pct": 0.02,
+    "optimal_circadian_window": "evening",
+    "systemic_contraindications": [],
+    "special_instructions": "Instill at bedtime to align with nocturnal aqueous humor outflow; blot excess to prevent periocular hyperpigmentation."
+  },
+  {
+    "drug_id": "DOR_200",
+    "generic_name": "Dorzolamide 2%",
+    "therapeutic_class": "Carbonic Anhydrase Inhibitor",
+    "active_ingredients": ["dorzolamide"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 10,
+    "punctal_occlusion_sec": 60,
+    "shake_required": false,
+    "bak_concentration_pct": 0.0075,
+    "optimal_circadian_window": "any",
+    "systemic_contraindications": ["sulfonamide_allergy", "oral_acetazolamide"],
+    "special_instructions": "Acidic pH may cause transient stinging and reflex tearing; instill after neutral-pH Tier 1 drops."
+  },
+  {
+    "drug_id": "BRI_020",
+    "generic_name": "Brimonidine Tartrate 0.2%",
+    "therapeutic_class": "Alpha-2 Agonist",
+    "active_ingredients": ["brimonidine"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 10,
+    "punctal_occlusion_sec": 60,
+    "shake_required": false,
+    "bak_concentration_pct": 0.005,
+    "optimal_circadian_window": "any",
+    "systemic_contraindications": ["MAO_inhibitor"],
+    "special_instructions": "Wait at least 15 minutes before inserting soft contact lenses."
+  },
+  {
+    "drug_id": "DOR_TIM",
+    "generic_name": "Dorzolamide 2% / Timolol 0.5% (Combo)",
+    "therapeutic_class": "Fixed-Dose Glaucoma Combination",
+    "active_ingredients": ["dorzolamide", "timolol"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 10,
+    "punctal_occlusion_sec": 120,
+    "shake_required": false,
+    "bak_concentration_pct": 0.0075,
+    "optimal_circadian_window": "morning_and_evening",
+    "systemic_contraindications": ["asthma", "severe_COPD", "sinus_bradycardia", "oral_beta_blocker", "sulfonamide_allergy", "oral_acetazolamide"],
+    "special_instructions": "Combination bottle (contains Timolol + Dorzolamide); acidic pH causes transient stinging—instill after neutral Tier 1 drops and occlude puncta for 2 minutes."
+  },
+  {
+    "drug_id": "BRI_TIM",
+    "generic_name": "Brimonidine 0.2% / Timolol 0.5% (Combo)",
+    "therapeutic_class": "Fixed-Dose Glaucoma Combination",
+    "active_ingredients": ["brimonidine", "timolol"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 10,
+    "punctal_occlusion_sec": 120,
+    "shake_required": false,
+    "bak_concentration_pct": 0.005,
+    "optimal_circadian_window": "morning_and_evening",
+    "systemic_contraindications": ["asthma", "severe_COPD", "sinus_bradycardia", "oral_beta_blocker", "MAO_inhibitor"],
+    "special_instructions": "Combination bottle (contains Timolol + Brimonidine); perform 2-minute nasolacrimal occlusion."
+  },
+  {
+    "drug_id": "MOX_050",
+    "generic_name": "Moxifloxacin 0.5%",
+    "therapeutic_class": "Fluoroquinolone Antibiotic",
+    "active_ingredients": ["moxifloxacin"],
+    "formulation_type": "Aqueous Solution",
+    "viscosity_tier": 1,
+    "min_washout_minutes": 5,
+    "punctal_occlusion_sec": 0,
+    "shake_required": false,
+    "bak_concentration_pct": 0.0,
+    "optimal_circadian_window": "any",
+    "systemic_contraindications": [],
+    "special_instructions": "Preservative-free self-preserving formulation; complete full prescribed course."
+  },
+  {
+    "drug_id": "PRE_100",
+    "generic_name": "Prednisolone Acetate 1%",
+    "therapeutic_class": "Corticosteroid",
+    "active_ingredients": ["prednisolone"],
+    "formulation_type": "Suspension",
+    "viscosity_tier": 2,
+    "min_washout_minutes": 10,
+    "punctal_occlusion_sec": 60,
+    "shake_required": true,
+    "bak_concentration_pct": 0.01,
+    "optimal_circadian_window": "any",
+    "systemic_contraindications": ["active_herpetic_keratitis", "fungal_keratitis"],
+    "special_instructions": "Shake vigorously for 15 seconds before every dose to resuspend micro-crystals; follow taper schedule strictly."
+  },
+  {
+    "drug_id": "CYC_005",
+    "generic_name": "Cyclosporine 0.05%",
+    "therapeutic_class": "Immunomodulator",
+    "active_ingredients": ["cyclosporine"],
+    "formulation_type": "Emulsion",
+    "viscosity_tier": 3,
+    "min_washout_minutes": 15,
+    "punctal_occlusion_sec": 0,
+    "shake_required": true,
+    "bak_concentration_pct": 0.0,
+    "optimal_circadian_window": "morning_and_evening",
+    "systemic_contraindications": [],
+    "special_instructions": "Preservative-free lipid emulsion; invert vial gently until uniform white opaque appearance and space 15 minutes from artificial tears."
+  },
+  {
+    "drug_id": "HPG_GEL",
+    "generic_name": "Hydroxypropyl Guar / Carbomer Gel",
+    "therapeutic_class": "High-Viscosity Lubricant",
+    "active_ingredients": ["carbomer_gel"],
+    "formulation_type": "In-Situ Gel",
+    "viscosity_tier": 4,
+    "min_washout_minutes": 15,
+    "punctal_occlusion_sec": 0,
+    "shake_required": false,
+    "bak_concentration_pct": 0.0,
+    "optimal_circadian_window": "any",
+    "systemic_contraindications": [],
+    "special_instructions": "Instill after all aqueous drops and suspensions to avoid forming a physical diffusion barrier."
+  },
+  {
+    "drug_id": "ERY_OINT",
+    "generic_name": "Erythromycin 0.5% / Petrolatum Ointment",
+    "therapeutic_class": "Ophthalmic Ointment",
+    "active_ingredients": ["erythromycin"],
+    "formulation_type": "Ointment",
+    "viscosity_tier": 5,
+    "min_washout_minutes": 0,
+    "punctal_occlusion_sec": 0,
+    "shake_required": false,
+    "bak_concentration_pct": 0.0,
+    "optimal_circadian_window": "evening",
+    "systemic_contraindications": [],
+    "special_instructions": "Always apply last at bedtime; causes transient blurring and prevents absorption of subsequent aqueous drops."
+  }
+]
